@@ -1,0 +1,62 @@
+version: '3.8'
+
+# =============================================================================
+# Open WebUI — Chat interface for Ollama models
+# Deploy this on Server B (AI Server) alongside Ollama
+# Access at: http://<SERVER_B_IP>:8080
+# =============================================================================
+
+services:
+  open-webui:
+    image: ghcr.io/open-webui/open-webui:latest
+    container_name: open-webui
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+
+    environment:
+      # ── Ollama connection ───────────────────────────────────────────────────
+      # Ollama runs as a systemd service on the host, so use host.docker.internal
+      - OLLAMA_BASE_URL=http://host.docker.internal:11434
+
+      # ── Performance ─────────────────────────────────────────────────────────
+      # Long timeout for slow/large models (seconds)
+      - AIOHTTP_CLIENT_TIMEOUT=300
+
+      # ── Auth & User management ──────────────────────────────────────────────
+      # First user to sign up becomes admin automatically
+      # Set to true to require admin approval for new signups
+      - ENABLE_SIGNUP=true
+      - DEFAULT_USER_ROLE=user           # New users get "user" role by default
+
+      # ── Features ────────────────────────────────────────────────────────────
+      # Disable telemetry — keep your data local
+      - SCARF_NO_ANALYTICS=true
+      - DO_NOT_TRACK=true
+      - ANONYMIZED_TELEMETRY=false
+
+      # Disable web search (requires external API keys — skip for local setup)
+      - ENABLE_WEB_SEARCH=false
+
+      # RAG (Retrieval Augmented Generation) — disable if not using document chat
+      # Saves resources for 150-user deployments
+      - ENABLE_RAG_WEB_SEARCH=false
+
+    volumes:
+      # Persist Open WebUI data (users, chat history, settings)
+      - open_webui_data:/app/backend/data
+
+    extra_hosts:
+      # Required on Linux to reach Ollama running on the host
+      - "host.docker.internal:host-gateway"
+
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8080/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
+
+volumes:
+  open_webui_data:
+    driver: local

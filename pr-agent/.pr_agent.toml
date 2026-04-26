@@ -1,0 +1,60 @@
+# =============================================================================
+# .pr_agent.toml — Per-repository PR Agent configuration
+#
+# Place this file at the ROOT of your repository's default branch.
+# It must be committed BEFORE opening a PR for settings to take effect.
+#
+# Each repo can have its own config — useful for different team styles.
+# =============================================================================
+
+# ── Reviewer settings ────────────────────────────────────────────────────────
+[pr_reviewer]
+
+# Extra instructions sent to the model with every review request
+# Customize this per team/repo
+extra_instructions = """
+- Focus on security vulnerabilities and input validation
+- Flag any missing error handling
+- Check for hardcoded secrets or credentials
+- Note any missing or inadequate tests
+"""
+
+# Give the PR a score out of 10
+require_score_review = true
+
+# Ask for a one-line summary at the top of the review
+require_soc2_review = false
+
+# Number of inline code suggestions in the review (0 to disable)
+num_code_suggestions = 3
+
+# ── Description settings ─────────────────────────────────────────────────────
+[pr_description]
+
+# Automatically add labels based on PR type (feature, fix, docs, etc.)
+publish_labels = true
+
+# Add a summary diagram showing files changed
+enable_pr_diagram = false
+
+# ── Code improvement settings ────────────────────────────────────────────────
+[pr_code_suggestions]
+
+# Only flag actual problems, not stylistic preferences
+focus_only_on_problems = true
+
+# Max suggestions to post per /improve command
+num_code_suggestions = 5
+
+# ── Auto-commands when a new PR is opened ────────────────────────────────────
+[gitea]
+pr_commands = [
+    "/describe",   # Auto-write PR title and description
+    "/review",     # Auto-run full code review
+    # "/improve",  # Uncomment to also auto-run improvement suggestions
+]
+
+# ── Output format ────────────────────────────────────────────────────────────
+[config]
+# Output review in markdown format (renders nicely in Gitea)
+output_relevant_configurations = false

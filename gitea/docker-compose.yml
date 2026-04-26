@@ -1,0 +1,63 @@
+version: '3.8'
+
+# =============================================================================
+# Gitea — Self-hosted Git Server
+# Deploy this on Server A (Git Server)
+# Access UI at: http://<SERVER_A_IP>:3000
+# =============================================================================
+
+services:
+  gitea:
+    image: gitea/gitea:latest
+    container_name: gitea
+    restart: unless-stopped
+    ports:
+      - "3000:3000"   # Web UI
+      - "2222:22"     # SSH git access (optional)
+    environment:
+      - USER_UID=1000
+      - USER_GID=1000
+      - GITEA__APP_NAME=My Gitea
+
+      # ── Database (uses built-in SQLite by default — fine for <500 users) ──
+      - GITEA__database__DB_TYPE=sqlite3
+
+      # ── Server config ──────────────────────────────────────────────────────
+      - GITEA__server__DOMAIN=192.168.1.10          # ← Replace with Server A's IP
+      - GITEA__server__ROOT_URL=http://192.168.1.10:3000
+      - GITEA__server__HTTP_PORT=3000
+      - GITEA__server__SSH_PORT=2222
+
+      # ── Webhook config ─────────────────────────────────────────────────────
+      # Allow webhooks to call local/private IPs (required for PR Agent on local network)
+      # "private" allows all RFC1918 addresses (192.168.x.x, 10.x.x.x, 172.16-31.x.x)
+      - GITEA__webhook__ALLOWED_HOST_LIST=private
+
+      # Increase delivery timeout for slow local networks
+      - GITEA__webhook__DELIVER_TIMEOUT=30
+
+      # ── Security ──────────────────────────────────────────────────────────
+      - GITEA__security__INSTALL_LOCK=false   # Set to true after first setup
+
+      # ── Mailer (optional — remove if you don't need email notifications) ──
+      # - GITEA__mailer__ENABLED=true
+      # - GITEA__mailer__FROM=gitea@yourdomain.com
+      # - GITEA__mailer__SMTP_ADDR=smtp.yourdomain.com
+      # - GITEA__mailer__SMTP_PORT=587
+      # - GITEA__mailer__USER=your-smtp-user
+      # - GITEA__mailer__PASSWD=your-smtp-password
+
+    volumes:
+      - gitea_data:/data
+      - /etc/timezone:/etc/timezone:ro
+      - /etc/localtime:/etc/localtime:ro
+
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:3000"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+volumes:
+  gitea_data:
+    driver: local

@@ -1,0 +1,72 @@
+version: '3.8'
+
+# =============================================================================
+# PR Agent — AI-powered Pull Request Reviewer
+# Deploy this on Server B (AI Server)
+#
+# This uses the Gitea+Ollama compatible fork:
+# https://codeberg.org/TobJEnd/Local-PR-Agent
+#
+# The official PR Agent has bugs with Gitea and blocks Ollama's required
+# parameters. This fork fixes both issues.
+# =============================================================================
+
+services:
+  pr-agent:
+    image: ghcr.io/tobend/pr-agent:latest
+    container_name: pr-agent
+    restart: unless-stopped
+    ports:
+      - "3001:3001"   # Gitea webhook endpoint
+
+    environment:
+      # ── Git Provider ────────────────────────────────────────────────────────
+      - CONFIG__GIT_PROVIDER=gitea
+
+      # URL of your Gitea instance (Server A)
+      # host.docker.internal won't work here since Gitea is on a different machine
+      - GITEA__URL=http://192.168.1.10:3000            # ← Replace with Server A's IP
+
+      # Personal access token for the pr-agent-bot user (created in Gitea)
+      - GITEA__PERSONAL_ACCESS_TOKEN=YOUR_GITEA_BOT_TOKEN_HERE   # ← Replace
+
+      # Webhook secret — must match what you set in Gitea webhook settings
+      - GITEA__WEBHOOK_SECRET=YOUR_WEBHOOK_SECRET_HERE           # ← Replace
+
+      # Skip SSL verification (set true only if using self-signed certs locally)
+      - GITEA__SKIP_SSL_VERIFICATION=false
+
+      # Commands to run automatically when a new PR is opened
+      # Remove any you don't want auto-triggered
+      - GITEA__PR_COMMANDS=/describe,/review
+
+      # ── LLM / Ollama Config ─────────────────────────────────────────────────
+      # Ollama is on the same machine (Server B) as PR Agent
+      # We use host.docker.internal to reach the host from inside Docker
+      - OPENAI__API_BASE=http://host.docker.internal:11434/v1
+
+      # Ollama doesn't require a real API key, but the field must not be empty
+      - OPENAI__KEY=dummy
+
+      # ── Model Selection ─────────────────────────────────────────────────────
+      # Format: openai/<model-name>  where model-name matches `ollama list` output
+      # This model is ONLY used by PR Agent — Open WebUI is unaffected
+      - CONFIG__MODEL=openai/qwen2.5-coder:7b          # ← Change to your preferred model
+
+      # Max tokens the model can process (8192 is safe for 7B models)
+      - CONFIG__CUSTOM_MODEL_MAX_TOKENS=8192
+
+      # Temperature 0 = deterministic, consistent reviews (recommended)
+      - CONFIG__TEMPERATURE=0
+
+    extra_hosts:
+      # Required on Linux — lets Docker containers reach services on the host machine
+      # (Automatic on Mac/Windows Docker Desktop)
+      - "host.docker.internal:host-gateway"
+
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:3001/"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s

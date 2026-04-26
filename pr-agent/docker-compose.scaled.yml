@@ -1,0 +1,69 @@
+version: '3.8'
+
+# =============================================================================
+# PR Agent — Scaled Setup with Nginx Load Balancer
+# Use this when you have 50+ users and multiple PRs being opened simultaneously
+#
+# Architecture:
+#   Gitea webhook → Nginx :3001 → pr-agent-1 :3001
+#                                → pr-agent-2 :3001
+# =============================================================================
+
+services:
+
+  # ── PR Agent Worker 1 ────────────────────────────────────────────────────
+  pr-agent-1:
+    image: ghcr.io/tobend/pr-agent:latest
+    container_name: pr-agent-1
+    restart: unless-stopped
+    # Note: No ports exposed here — Nginx handles routing to workers
+    environment:
+      - CONFIG__GIT_PROVIDER=gitea
+      - GITEA__URL=http://192.168.1.10:3000                  # ← Server A IP
+      - GITEA__PERSONAL_ACCESS_TOKEN=YOUR_GITEA_BOT_TOKEN    # ← Replace
+      - GITEA__WEBHOOK_SECRET=YOUR_WEBHOOK_SECRET            # ← Replace
+      - GITEA__PR_COMMANDS=/describe,/review
+      - OPENAI__API_BASE=http://host.docker.internal:11434/v1
+      - OPENAI__KEY=dummy
+      - CONFIG__MODEL=openai/qwen2.5-coder:7b
+      - CONFIG__CUSTOM_MODEL_MAX_TOKENS=8192
+      - CONFIG__TEMPERATURE=0
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+
+  # ── PR Agent Worker 2 ────────────────────────────────────────────────────
+  pr-agent-2:
+    image: ghcr.io/tobend/pr-agent:latest
+    container_name: pr-agent-2
+    restart: unless-stopped
+    environment:
+      - CONFIG__GIT_PROVIDER=gitea
+      - GITEA__URL=http://192.168.1.10:3000                  # ← Server A IP
+      - GITEA__PERSONAL_ACCESS_TOKEN=YOUR_GITEA_BOT_TOKEN    # ← Replace
+      - GITEA__WEBHOOK_SECRET=YOUR_WEBHOOK_SECRET            # ← Replace
+      - GITEA__PR_COMMANDS=/describe,/review
+      - OPENAI__API_BASE=http://host.docker.internal:11434/v1
+      - OPENAI__KEY=dummy
+      - CONFIG__MODEL=openai/qwen2.5-coder:7b
+      - CONFIG__CUSTOM_MODEL_MAX_TOKENS=8192
+      - CONFIG__TEMPERATURE=0
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+
+  # ── Nginx Load Balancer ──────────────────────────────────────────────────
+  nginx:
+    image: nginx:alpine
+    container_name: pr-agent-nginx
+    restart: unless-stopped
+    ports:
+      - "3001:80"     # Gitea's webhook points to this port
+    volumes:
+      - ./nginx.conf:/etc/nginx/nginx.conf:ro
+    depends_on:
+      - pr-agent-1
+      - pr-agent-2
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost/"]
+      interval: 30s
+      timeout: 5s
+      retries: 3

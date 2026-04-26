@@ -1,0 +1,36 @@
+[Unit]
+Description=Ollama Service
+After=network-online.target
+
+[Service]
+ExecStart=/usr/local/bin/ollama serve
+User=ollama
+Group=ollama
+Restart=always
+RestartSec=3
+
+# ── Performance tuning for multi-user environments ──────────────────────────
+# Number of requests to handle in parallel (increase if you have more VRAM)
+# Rough guide: 2 for 8GB VRAM, 4 for 16GB, 6+ for 24GB+
+Environment="OLLAMA_NUM_PARALLEL=4"
+
+# Queue size — how many requests can wait while parallel slots are busy
+Environment="OLLAMA_MAX_QUEUE=100"
+
+# Keep model loaded in memory forever (eliminates cold-start delay)
+# Change to e.g. "10m" if you want it to unload after 10 minutes of inactivity
+Environment="OLLAMA_KEEP_ALIVE=-1"
+
+# Enable Flash Attention — faster inference, lower VRAM usage (free performance boost)
+Environment="OLLAMA_FLASH_ATTENTION=1"
+
+# Expose Ollama on all interfaces so other services/containers can reach it
+# Change to 127.0.0.1:11434 if you want to restrict to localhost only
+Environment="OLLAMA_HOST=0.0.0.0:11434"
+
+# GPU settings (uncomment and adjust if needed)
+# Environment="CUDA_VISIBLE_DEVICES=0"         # Use specific GPU by index
+# Environment="OLLAMA_GPU_MEMORY_FRACTION=0.9" # Use 90% of GPU memory
+
+[Install]
+WantedBy=default.target
