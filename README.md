@@ -462,75 +462,150 @@ See `pr-agent/.pr_agent.toml` for all available options with comments.
 
 ## 🔧 Troubleshooting
 
-### Webhook Test Delivery Fails
+> **Full troubleshooting guide:** See [`troubleshooting/TROUBLESHOOTING.md`](troubleshooting/TROUBLESHOOTING.md) — covers every possible error across all components with exact fixes.
+
+### Run the Diagnostic Script First
+
+When something isn't working, always start here:
 
 ```bash
-# Check PR Agent is running
-docker ps | grep pr-agent
-
-# Check it's accessible from Server A
-curl http://192.168.1.20:3001/
-
-# Check Gitea webhook allowed hosts (Server A)
-# Add to app.ini or docker-compose env:
-# GITEA__webhook__ALLOWED_HOST_LIST=private
+chmod +x scripts/diagnose.sh
+./scripts/diagnose.sh 192.168.1.10    # pass your Gitea server IP
 ```
 
-### PR Agent Posts No Review
+This checks every service, every connection, every config setting and tells you exactly what's broken.
+
+---
+
+### Most Common Issues — Quick Reference
+
+#### ❌ Webhook delivery history shows nothing (not even failed attempts)
+
+**Cause:** Gitea is not even trying to send the webhook.
 
 ```bash
-# Check PR Agent logs
+# 1. Check webhook event types in Gitea:
+#    repo → Settings → Webhooks → Edit
+#    Must have: ✅ Pull Request Events (NOT just Push)
+#               ✅ Active checkbox ticked
+
+# 2. Check ALLOWED_HOST_LIST in app.ini on Server A:
+sudo grep -r "ALLOWED_HOST" /etc/gitea/ /var/lib/gitea/ 2>/dev/null
+
+# If missing, add to [webhook] section and restart:
+# ALLOWED_HOST_LIST = private
+sudo systemctl restart gitea
+
+# 3. Check Gitea version — versions below 1.16.5 have delivery history bug:
+gitea --version
+# If old, upgrade: scripts/gitea-upgrade.sh
+```
+
+#### ❌ Webhook shows grey indicator
+
+**Cause:** Gitea sent the webhook but got no response (timeout or connection refused).
+
+```bash
+# From Server A — test if PR Agent is reachable:
+curl -v http://192.168.1.20:3001/api/v1/gitea_webhooks
+
+# If connection refused — open firewall on Server B:
+sudo ufw allow from 192.168.1.10 to any port 3001
+
+# If timeout — increase in app.ini:
+# DELIVER_TIMEOUT = 60
+```
+
+#### ❌ Webhook shows red (401 or 403)
+
+**Cause:** Webhook secret mismatch between Gitea and PR Agent.
+
+```bash
+# Generate a fresh clean secret:
+python3 -c "import secrets; print(secrets.token_hex(20))"
+
+# 1. Update Gitea: repo → Settings → Webhooks → Edit → Secret field
+# 2. Update PR Agent docker-compose.yml: GITEA__WEBHOOK_SECRET=new_secret
+# 3. Restart: docker compose down && docker compose up -d
+
+# Debug the full webhook chain:
+chmod +x scripts/webhook-debug.sh && ./scripts/webhook-debug.sh
+```
+
+#### ❌ PR Agent receives webhook but posts no comment
+
+```bash
+# Check logs while opening a PR:
 docker logs pr-agent -f
 
-# Check Ollama is reachable from the container
+# Most common causes:
+# A) Model name wrong format:
+#    Wrong:  CONFIG__MODEL=qwen2.5-coder:7b
+#    Right:  CONFIG__MODEL=openai/qwen2.5-coder:7b
+
+# B) Ollama not reachable from container:
 docker exec pr-agent curl http://host.docker.internal:11434/api/tags
 
-# Verify model name format (must have openai/ prefix)
-# Wrong:  CONFIG__MODEL=qwen2.5-coder:7b
-# Right:  CONFIG__MODEL=openai/qwen2.5-coder:7b
+# C) Bot user has no write access to repo:
+#    repo → Settings → Collaborators → pr-agent-bot → Write role
+
+# D) Token belongs to admin not bot user — regenerate:
+chmod +x scripts/verify-token.sh && ./scripts/verify-token.sh
 ```
 
-### Ollama Slow / Times Out
+#### ❌ Ollama not accessible from Docker containers
 
 ```bash
-# Check model is loaded
-ollama list
-curl http://localhost:11434/api/tags
-
-# Check GPU is being used
-nvidia-smi   # Should show ollama process using GPU memory
-
-# Check service config applied
-systemctl show ollama | grep OLLAMA_NUM_PARALLEL
-```
-
-### Open WebUI Can't Connect to Ollama
-
-```bash
-# Verify Ollama is listening on 0.0.0.0 (not just localhost)
+# Ollama must listen on 0.0.0.0, not 127.0.0.1
 ss -tlnp | grep 11434
-# Should show: 0.0.0.0:11434
+# Must show: 0.0.0.0:11434
 
-# If it shows 127.0.0.1:11434 only, set OLLAMA_HOST in service file:
+# Fix — add to /etc/systemd/system/ollama.service:
 # Environment="OLLAMA_HOST=0.0.0.0:11434"
-# Then: sudo systemctl restart ollama
+sudo systemctl daemon-reload && sudo systemctl restart ollama
+
+# Also ensure extra_hosts is in docker-compose.yml:
+# extra_hosts:
+#   - "host.docker.internal:host-gateway"
 ```
 
-### Can't Reach Gitea from Server B
+#### ❌ app.ini changes not taking effect
 
 ```bash
-# Test connectivity
-curl http://192.168.1.10:3000
+# Find the REAL app.ini location Gitea is using:
+sudo systemctl cat gitea | grep -iE "workingdir|execstart|\-c"
 
-# If blocked, open firewall on Server A
-sudo ufw allow from 192.168.1.20 to any port 3000
+# Always restart after changes:
+sudo systemctl restart gitea
+sudo systemctl status gitea    # confirm it started
+
+# Section names are lowercase — [webhook] not [Webhook]
 ```
 
-### Can't Reach PR Agent from Server A (Gitea)
+#### ❌ Gitea version too old — webhooks broken
 
 ```bash
-# On Server B, open the PR Agent port
-sudo ufw allow from 192.168.1.10 to any port 3001
+gitea --version
+# Need 1.16.5+ for delivery history, 1.17+ recommended
+
+# Safe upgrade (backs up first):
+chmod +x scripts/gitea-upgrade.sh
+./scripts/gitea-upgrade.sh
+```
+
+---
+
+### Firewall Setup
+
+```bash
+# Interactive firewall configuration for both servers:
+chmod +x scripts/firewall-setup.sh
+
+# Run on Server A (Gitea):
+./scripts/firewall-setup.sh server-a
+
+# Run on Server B (AI server):
+./scripts/firewall-setup.sh server-b
 ```
 
 ---
@@ -540,32 +615,44 @@ sudo ufw allow from 192.168.1.10 to any port 3001
 ```
 pr-agent-gitea-ollama/
 │
-├── README.md                          ← You are here
+├── README.md                            ← You are here
 │
 ├── ollama/
-│   ├── ollama.service                 ← Optimized systemd service (copy to /etc/systemd/system/)
-│   └── setup.sh                       ← Install Ollama + pull models
+│   ├── ollama.service                   ← Optimized systemd service file
+│   │                                      Copy to /etc/systemd/system/ollama.service
+│   └── setup.sh                         ← Install Ollama + pull models automatically
 │
 ├── gitea/
-│   ├── docker-compose.yml             ← Gitea via Docker (Server A)
-│   └── app.ini                        ← Gitea config for bare metal installs
+│   ├── docker-compose.yml               ← Gitea via Docker (Server A)
+│   └── app.ini                          ← Gitea config for bare metal installs
+│                                          Includes all webhook settings + version notes
 │
 ├── pr-agent/
-│   ├── docker-compose.yml             ← PR Agent single instance (Server B)
-│   ├── docker-compose.scaled.yml      ← PR Agent with load balancer (150+ users)
-│   ├── nginx.conf                     ← Nginx config for scaled setup
-│   └── .pr_agent.toml                 ← Per-repo PR Agent configuration template
+│   ├── docker-compose.yml               ← PR Agent single instance (Server B)
+│   ├── docker-compose.scaled.yml        ← 2 workers + Nginx load balancer (150+ users)
+│   ├── nginx.conf                       ← Nginx config for scaled PR Agent setup
+│   └── .pr_agent.toml                   ← Per-repo config template (put in each repo root)
 │
 ├── openwebui/
-│   └── docker-compose.yml             ← Open WebUI (Server B)
+│   └── docker-compose.yml               ← Open WebUI with performance tuning
 │
 ├── nginx/
-│   └── openwebui.conf                 ← Nginx reverse proxy for Open WebUI
+│   └── openwebui.conf                   ← Nginx reverse proxy for Open WebUI
+│
+├── troubleshooting/
+│   └── TROUBLESHOOTING.md               ← Every possible error with exact fixes
+│                                          Covers: Gitea, Ollama, PR Agent, Docker,
+│                                          Network, Tokens, Versions, Performance
 │
 └── scripts/
-    ├── setup-server-b.sh              ← Interactive setup for Server B
-    ├── setup-gitea-webhook.sh         ← Creates org-level webhook via Gitea API
-    └── health-check.sh                ← Verify all services are running
+    ├── setup-server-b.sh                ← Interactive setup — asks your config, does everything
+    ├── setup-gitea-webhook.sh           ← Creates org-level webhook via Gitea API
+    ├── health-check.sh                  ← Verify all services are up and connected
+    ├── diagnose.sh                      ← Full diagnostic — run this when stuck
+    ├── webhook-debug.sh                 ← Simulate Gitea webhook to test PR Agent directly
+    ├── verify-token.sh                  ← Check Gitea bot token has correct permissions
+    ├── firewall-setup.sh                ← Configure UFW rules for both servers
+    └── gitea-upgrade.sh                 ← Safely upgrade Gitea with backup + rollback
 ```
 
 ---
